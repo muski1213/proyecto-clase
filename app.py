@@ -1,4 +1,4 @@
-import streamlit as st
+app_content = """import streamlit as st
 import pandas as pd
 import numpy as np
 import joblib
@@ -51,18 +51,18 @@ st.write("Ingrese los datos del cliente a continuación para calcular dinámicam
 # Estructura del formulario de entrada
 with st.form("nuevo_cliente_form"):
     col1, col2 = st.columns(2)
-    
+
     with col1:
         antiguedad = st.slider("Antigüedad (Meses)", 1, 60, 12)
         recencia = st.slider("Recencia (Días inactivo)", 0, 365, 30)
         frecuencia = st.slider("Frecuencia de compras anual", 1, 50, 5)
         gasto = st.number_input("Gasto Total Acumulado (USD)", min_value=1.0, max_value=10000.0, value=500.0)
-        
+
     with col2:
         articulos = st.slider("Artículos promedio por orden", 1.0, 15.0, 3.0, step=0.1)
         descuento = st.slider("Descuento Promedio recibido (%)", 0.0, 50.0, 10.0, step=0.5)
         satisfaccion = st.select_slider("Puntaje de Satisfacción (1-5)", options=[1, 2, 3, 4, 5], value=4)
-        
+
     st.markdown("### Variables Demográficas y Canal")
     col3, col4, col5 = st.columns(3)
     with col3:
@@ -71,7 +71,7 @@ with st.form("nuevo_cliente_form"):
         categoria = st.selectbox("Categoría Favorita", ["Salud y Belleza", "Hogar y Decoración", "Moda y Accesorios", "Deportes", "Tecnología"])
     with col5:
         canal = st.selectbox("Canal Principal", ["App Móvil", "Web Desktop", "Social Commerce"])
-        
+
     submit_button = st.form_submit_button(label="Predecir Segmento")
 
 if submit_button:
@@ -89,30 +89,38 @@ if submit_button:
             'Categoria_Favorita': categoria,
             'Canal_Principal': canal
         }])
-        
+
         # Procesamiento numérico y categórico
         num_features = ['Antiguedad_Meses', 'Recencia_Dias', 'Frecuencia_Compras', 'Gasto_Total_USD', 'Articulos_Por_Orden', 'Descuento_Promedio_Pct', 'Puntaje_Satisfaccion']
         cat_features = ['Pais', 'Categoria_Favorita', 'Canal_Principal']
-        
+
         X_num_scaled = pipeline_num.transform(nuevo_df[num_features])
         X_num_df = pd.DataFrame(X_num_scaled, columns=[f"{c}_scaled" for c in num_features])
-        
+
         X_cat_encoded = encoder.transform(nuevo_df[cat_features])
         X_cat_df = pd.DataFrame(X_cat_encoded, columns=encoder.get_feature_names_out(cat_features))
-        
+
         df_input = pd.concat([X_num_df, X_cat_df], axis=1)
         df_input = df_input[columnas_modelo]
-        
+
         # Predecir
         cluster_pred = modelo.predict(df_input.values)[0]
         info = perfiles_negocio[cluster_pred]
-        
+
         # Mostrar resultados en pantalla
         st.success(f"### Segmento Encontrado: Clúster {cluster_pred} - {info['Etiqueta']}")
         st.write(f"**Descripción:** {info['Descripción']}")
-        
-        st.info(f"#### 📢 Estrategia Comercial Sugerida:
-{info['Estrategia']}")
-        
+
+        # Evitar saltos de línea conflictivos dentro de la f-string usando strings separados
+        estrategia_texto = info['Estrategia']
+        st.info(f"#### │ Estrategia Comercial Sugerida:")
+        st.write(estrategia_texto)
+
     except Exception as err:
         st.error(f"Ocurrió un error al procesar la solicitud: {err}")
+"""
+
+with open('app.py', 'w', encoding='utf-8') as f:
+    f.write(app_content)
+
+print("Archivo 'app.py' de Streamlit regenerado con éxito de manera local con corrección de f-string.")
