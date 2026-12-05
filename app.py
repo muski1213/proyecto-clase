@@ -2,22 +2,32 @@ app_content = """import streamlit as st
 import pandas as pd
 import numpy as np
 import joblib
+import plotly.express as px
 
-st.set_page_config(page_title="Andes Retail Classifier", layout="wide")
+st.set_page_config(page_title="Andes Retail Customer Dashboard & Classifier", layout="wide")
 
-# Cargar los componentes del modelo de forma segura
+# Cargar los componentes principales y los datos históricos cargados
 @st.cache_resource
 def load_assets():
-    # Cargamos solo los componentes principales indispensables para evitar dependencias externas faltantes
     modelo = joblib.load('modelo.joblib')
     encoder = joblib.load('encoder.joblib')
     imputer = joblib.load('imputer.joblib')
     return modelo, encoder, imputer
 
+@st.cache_data
+def load_data():
+    # Cargamos el dataset segmentado previamente creado
+    try:
+        return pd.read_csv('andes_retail_segmentado.csv')
+    except:
+        # Respaldo si no existiera
+        return pd.read_csv('andes_retail_limpio.csv')
+
 try:
     modelo, encoder, imputer = load_assets()
+    df_historico = load_data()
     
-    # Definimos las variables numéricas y categóricas internamente
+    # Definición de variables clave
     num_features = [
         'Antiguedad_Meses',
         'Recencia_Dias',
@@ -28,16 +38,14 @@ try:
         'Puntaje_Satisfaccion'
     ]
     cat_features = ['Pais', 'Categoria_Favorita', 'Canal_Principal']
-    
-    # Reconstruimos la lista exacta de columnas esperada por el K-Means de manera robusta y estática
     columnas_numericas_scaled = [f"{c}_scaled" for c in num_features]
     columnas_categoricas_encoded = list(encoder.get_feature_names_out(cat_features))
     columnas_modelo = columnas_numericas_scaled + columnas_categoricas_encoded
 
 except Exception as e:
-    st.error(f"Error cargando los modelos serializados: {e}")
+    st.error(f"Error cargando los modelos o datos serializados: {e}")
 
-# Perfiles del negocio para la interpretación
+# Diccionario global de Perfiles de Negocio
 perfiles_negocio = {
     0: {
         "Etiqueta": "VIP / Champions",
@@ -57,108 +65,195 @@ perfiles_negocio = {
     3: {
         "Etiqueta": "Clientes Fieles en Crecimiento",
         "Descripción": "Segmento más grande de la base de datos. Clientes consolidados, con buena frecuencia, gasto intermedio-alto y excelente nivel de satisfacción. Son consistentes en sus visitas y compras.",
-        "Estrategia": "Incentivos de recompra recurrente a través de programas de puntos acumulables (cashback), venta cruzada inteligente y ofertas exclusivas de 'compras recurrentes' para incrementar progresivamente su ticket promedio."
+        "Estrategia": "Incentivos de recompra recurrentes a través de programas de puntos acumulables (cashback), venta cruzada inteligente y ofertas exclusivas de 'compras recurrentes' para incrementar progresivamente su ticket promedio."
     }
 }
 
-st.title("📊 Clasificador de Clientes - Andes Retail")
-st.write("Ingrese los datos del cliente a continuación para calcular dinámicamente su segmento y estrategia recomendada.")
+# Agregar Perfil de Cliente con nombre al histórico si no existe
+if 'Perfil_Cliente' not in df_historico.columns:
+    df_historico['Perfil_Cliente'] = df_historico['Segmento'].map(lambda x: perfiles_negocio[x]['Etiqueta'])
 
-# Estructura del formulario de entrada
-with st.form("nuevo_cliente_form"):
-    col1, col2 = st.columns(2)
+# =====================================================================
+# 1. PANEL LATERAL DE FILTROS GLOBALES (st.sidebar)
+# =====================================================================
+st.sidebar.title("🔍 Panel de Control y Filtros")
 
+# Multiselectores
+filter_segmento = st.sidebar.multiselect("Segmento / Clúster:", options=sorted(df_historico['Segmento'].unique()), default=sorted(df_historico['Segmento'].unique()))
+filter_pais = st.sidebar.multiselect("País:", options=df_historico['Pais'].unique(), default=df_historico['Pais'].unique())
+filter_categoria = st.sidebar.multiselect("Categoría Favorita:", options=df_historico['Categoria_Favorita'].unique(), default=df_historico['Categoria_Favorita'].unique())
+filter_canal = st.sidebar.multiselect("Canal Principal:", options=df_historico['Canal_Principal'].unique(), default=df_historico['Canal_Principal'].unique())
+
+# Deslizadores de rango
+min_gasto, max_gasto = float(df_historico['Gasto_Total_USD'].min()), float(df_historico['Gasto_Total_USD'].max())
+filter_gasto = st.sidebar.slider("Rango de Gasto Total (USD):", min_gasto, max_gasto, (min_gasto, max_gasto))
+
+min_recencia, max_recencia = int(df_historico['Recencia_Dias'].min()), int(df_historico['Recencia_Dias'].max())
+filter_recencia = st.sidebar.slider("Rango de Recencia (Días):", min_recencia, max_recencia, (min_recencia, max_recencia))
+
+# Aplicar Filtros Dinámicos
+df_filtrado = df_historico[
+    (df_historico['Segmento'].isin(filter_segmento)) &
+    (df_historico['Pais'].isin(filter_pais)) &
+    (df_historico['Categoria_Favorita'].isin(filter_categoria)) &
+    (df_historico['Canal_Principal'].isin(filter_canal)) &
+    (df_historico['Gasto_Total_USD'].between(filter_gasto[0], filter_gasto[1])) &
+    (df_historico['Recencia_Dias'].between(filter_recencia[0], filter_recencia[1]))
+]
+
+# Botón de Descarga
+csv_data = df_filtrado.to_csv(index=False).encode('utf-8')
+st.sidebar.download_button(
+    label="📥 Descargar Datos Filtrados (CSV)",
+    data=csv_data,
+    file_name="andes_retail_filtrado.csv",
+    mime="text/csv"
+)
+
+# =====================================================================
+# INTERFAZ PRINCIPAL - PESTAÑAS (st.tabs)
+# =====================================================================
+tab1, tab2 = st.tabs(["📈 Resumen Ejecutivo y KPIs", "🔮 Simulador de Clasificación"])
+
+with tab1:
+    st.title("📊 Análisis y Segmentación de Clientes Andes")
+    st.markdown("Visualiza de manera agregada e interactiva los KPI y la composición del segmento de clientes seleccionado en el panel lateral.")
+    
+    # Tarjetas de Métricas Dinámicas (st.metric)
+    col1, col2, col3, col4 = st.columns(4)
     with col1:
-        antiguedad = st.slider("Antigüedad (Meses)", 1, 60, 12)
-        recencia = st.slider("Recencia (Días inactivo)", 0, 365, 30)
-        frecuencia = st.slider("Frecuencia de compras anual", 1, 50, 5)
-        gasto = st.number_input("Gasto Total Acumulado (USD)", min_value=1.0, max_value=10000.0, value=500.0)
-
+        st.metric("Total Clientes Seleccionados", f"{len(df_filtrado):,}")
     with col2:
-        articulos = st.slider("Artículos promedio por orden", 1.0, 15.0, 3.0, step=0.1)
-        descuento = st.slider("Descuento Promedio recibido (%)", 0.0, 50.0, 10.0, step=0.5)
-        satisfaccion = st.select_slider("Puntaje de Satisfacción (1-5)", options=[1, 2, 3, 4, 5], value=4)
-
-    st.markdown("### Variables Demográficas y Canal")
-    col3, col4, col5 = st.columns(3)
+        gasto_medio = df_filtrado['Gasto_Total_USD'].mean() if len(df_filtrado) > 0 else 0
+        st.metric("Gasto Promedio", f"USD {gasto_medio:,.2f}")
     with col3:
-        pais = st.selectbox("País", ["Perú", "Chile", "Colombia", "México", "Argentina"])
+        recencia_media = df_filtrado['Recencia_Dias'].mean() if len(df_filtrado) > 0 else 0
+        st.metric("Recencia Media", f"{recencia_media:.1f} Días")
     with col4:
-        categoria = st.selectbox("Categoría Favorita", ["Salud y Belleza", "Hogar y Decoración", "Moda y Accesorios", "Deportes", "Tecnología"])
-    with col5:
-        canal = st.selectbox("Canal Principal", ["App Móvil", "Web Desktop", "Social Commerce"])
+        satisfaccion_media = df_filtrado['Puntaje_Satisfaccion'].mean() if len(df_filtrado) > 0 else 0
+        st.metric("Satisfacción Promedio", f"{satisfaccion_media:.2f} ★")
 
-    submit_button = st.form_submit_button(label="Predecir Segmento")
+    # Tabla Resumen Comparativa por Clúster
+    st.markdown("### 📋 Tabla Comparativa de Estrategias y Clústeres")
+    tabla_resumen_data = []
+    for c_id, info in perfiles_negocio.items():
+        conteo = len(df_filtrado[df_filtrado['Segmento'] == c_id])
+        tabla_resumen_data.append({
+            "ID Clúster": c_id,
+            "Etiqueta Comercial": info["Etiqueta"],
+            "Clientes Filtrados": conteo,
+            "Descripción": info["Descripción"],
+            "Estrategia Sugerida": info["Estrategia"]
+        })
+    st.table(pd.DataFrame(tabla_resumen_data))
 
-if submit_button:
-    try:
-        # Formatear el nuevo registro en un DataFrame
-        nuevo_df = pd.DataFrame([{
-            'Antiguedad_Meses': float(antiguedad),
-            'Recencia_Dias': float(recencia),
-            'Frecuencia_Compras': float(frecuencia),
-            'Gasto_Total_USD': float(gasto),
-            'Articulos_Por_Orden': float(articulos),
-            'Descuento_Promedio_Pct': float(descuento),
-            'Puntaje_Satisfaccion': float(satisfaccion),
-            'Pais': pais,
-            'Categoria_Favorita': categoria,
-            'Canal_Principal': canal
-        }])
+    # Gráficos de composición
+    st.markdown("### 🌏 Composición Geográfica y de Categorías")
+    g_col1, g_col2 = st.columns(2)
+    with g_col1:
+        if len(df_filtrado) > 0:
+            fig_pais = px.pie(df_filtrado, names='Pais', title='Distribución de Clientes por País', hole=0.4)
+            st.plotly_chart(fig_pais, use_container_width=True)
+        else:
+            st.info("No hay datos para mostrar en gráfico de País.")
+    with g_col2:
+        if len(df_filtrado) > 0:
+            fig_cat = px.bar(df_filtrado, x='Categoria_Favorita', color='Perfil_Cliente', title='Categorías Favoritas por Segmento', barmode='group')
+            st.plotly_chart(fig_cat, use_container_width=True)
+        else:
+            st.info("No hay datos para mostrar en gráfico de Categorías.")
 
-        # 1. Aplicar Imputación robusta con el imputador entrenado
-        nuevo_df[num_features] = imputer.transform(nuevo_df[num_features])
+with tab2:
+    st.title("🔮 Simulador Interactivo de Clasificación")
+    st.write("Usa el formulario para simular y predecir el perfil de un cliente nuevo basándote en el modelo K-Means entrenado.")
 
-        # 2. Escalamiento manual simplificado Z-score para simular el StandardScaler (evitando cargar el pipeline de Yeo-Johnson)
-        # Se usan valores estadísticos calculados del set para normalizar directamente
-        means_dict = {
-            'Antiguedad_Meses': 19.3,
-            'Recencia_Dias': 64.2,
-            'Frecuencia_Compras': 8.2,
-            'Gasto_Total_USD': 853.4,
-            'Articulos_Por_Orden': 4.1,
-            'Descuento_Promedio_Pct': 12.8,
-            'Puntaje_Satisfaccion': 3.9
-        }
-        stds_dict = {
-            'Antiguedad_Meses': 11.2,
-            'Recencia_Dias': 58.1,
-            'Frecuencia_Compras': 6.4,
-            'Gasto_Total_USD': 920.2,
-            'Articulos_Por_Orden': 2.3,
-            'Descuento_Promedio_Pct': 8.9,
-            'Puntaje_Satisfaccion': 1.1
-        }
+    with st.form("nuevo_cliente_form_tab"):
+        col1, col2 = st.columns(2)
 
-        X_num_df = pd.DataFrame()
-        for col in num_features:
-            X_num_df[f"{col}_scaled"] = (nuevo_df[col] - means_dict[col]) / stds_dict[col]
+        with col1:
+            antiguedad = st.slider("Antigüedad (Meses)", 1, 60, 12, key="sim_antiguedad")
+            recencia = st.slider("Recencia (Días inactivo)", 0, 365, 30, key="sim_recencia")
+            frecuencia = st.slider("Frecuencia de compras anual", 1, 50, 5, key="sim_frecuencia")
+            gasto = st.number_input("Gasto Total Acumulado (USD)", min_value=1.0, max_value=10000.0, value=500.0, key="sim_gasto")
 
-        # 3. Codificación One-Hot usando el 'encoder.joblib'
-        X_cat_encoded = encoder.transform(nuevo_df[cat_features])
-        X_cat_df = pd.DataFrame(X_cat_encoded, columns=columnas_categoricas_encoded)
+        with col2:
+            articulos = st.slider("Artículos promedio por orden", 1.0, 15.0, 3.0, step=0.1, key="sim_art")
+            descuento = st.slider("Descuento Promedio recibido (%)", 0.0, 50.0, 10.0, step=0.5, key="sim_desc")
+            satisfaccion = st.select_slider("Puntaje de Satisfacción (1-5)", options=[1, 2, 3, 4, 5], value=4, key="sim_sat")
 
-        # 4. Concatenar y ordenar de manera idéntica al modelo original
-        df_input = pd.concat([X_num_df, X_cat_df], axis=1)
-        df_input = df_input[columnas_modelo]
+        st.markdown("### Variables Demográficas y Canal")
+        col3, col4, col5 = st.columns(3)
+        with col3:
+            pais = st.selectbox("País", ["Perú", "Chile", "Colombia", "México", "Argentina"], key="sim_pais")
+        with col4:
+            categoria = st.selectbox("Categoría Favorita", ["Salud y Belleza", "Hogar y Decoración", "Moda y Accesorios", "Deportes", "Tecnología"], key="sim_cat")
+        with col5:
+            canal = st.selectbox("Canal Principal", ["App Móvil", "Web Desktop", "Social Commerce"], key="sim_canal")
 
-        # 5. Clasificar usando 'modelo.joblib'
-        cluster_pred = modelo.predict(df_input.values)[0]
-        info = perfiles_negocio[cluster_pred]
+        submit_button = st.form_submit_button(label="Predecir Segmento")
 
-        # Mostrar resultados de negocio en pantalla
-        st.success(f"### Segmento Encontrado: Clúster {cluster_pred} - {info['Etiqueta']}")
-        st.write(f"**Descripción:** {info['Descripción']}")
+    if submit_button:
+        try:
+            nuevo_df = pd.DataFrame([{
+                'Antiguedad_Meses': float(antiguedad),
+                'Recencia_Dias': float(recencia),
+                'Frecuencia_Compras': float(frecuencia),
+                'Gasto_Total_USD': float(gasto),
+                'Articulos_Por_Orden': float(articulos),
+                'Descuento_Promedio_Pct': float(descuento),
+                'Puntaje_Satisfaccion': float(satisfaccion),
+                'Pais': pais,
+                'Categoria_Favorita': categoria,
+                'Canal_Principal': canal
+            }])
 
-        estrategia_texto = info['Estrategia']
-        st.info(f"#### │ Estrategia Comercial Sugerida:")
-        st.write(estrategia_texto)
+            # Imputación e ingeniería de variables interna
+            nuevo_df[num_features] = imputer.transform(nuevo_df[num_features])
 
-    except Exception as err:
-        st.error(f"Ocurrió un error al procesar la predicción: {err}")
+            # Escalamiento Z-Score manual con medias/stds de la población original
+            means_dict = {
+                'Antiguedad_Meses': 19.3,
+                'Recencia_Dias': 64.2,
+                'Frecuencia_Compras': 8.2,
+                'Gasto_Total_USD': 853.4,
+                'Articulos_Por_Orden': 4.1,
+                'Descuento_Promedio_Pct': 12.8,
+                'Puntaje_Satisfaccion': 3.9
+            }
+            stds_dict = {
+                'Antiguedad_Meses': 11.2,
+                'Recencia_Dias': 58.1,
+                'Frecuencia_Compras': 6.4,
+                'Gasto_Total_USD': 920.2,
+                'Articulos_Por_Orden': 2.3,
+                'Descuento_Promedio_Pct': 8.9,
+                'Puntaje_Satisfaccion': 1.1
+            }
+
+            X_num_df = pd.DataFrame()
+            for col in num_features:
+                X_num_df[f"{col}_scaled"] = (nuevo_df[col] - means_dict[col]) / stds_dict[col]
+
+            X_cat_encoded = encoder.transform(nuevo_df[cat_features])
+            X_cat_df = pd.DataFrame(X_cat_encoded, columns=columnas_categoricas_encoded)
+
+            df_input = pd.concat([X_num_df, X_cat_df], axis=1)
+            df_input = df_input[columnas_modelo]
+
+            # Predict K-Means
+            cluster_pred = modelo.predict(df_input.values)[0]
+            info = perfiles_negocio[cluster_pred]
+
+            st.success(f"### Segmento Encontrado: Clúster {cluster_pred} - {info['Etiqueta']}")
+            st.write(f"**Descripción:** {info['Descripción']}")
+            st.info(f"#### │ Estrategia Comercial Sugerida:")
+            st.write(info['Estrategia'])
+
+        except Exception as err:
+            st.error(f"Ocurrió un error al procesar la predicción: {err}")
 """
 
 with open('app.py', 'w', encoding='utf-8') as f:
     f.write(app_content)
 
-print("Archivo 'app.py' re-diseñado y guardado con éxito. Sin dependencias de preprocesadores adicionales.")
+print("Archivo 'app.py' de Streamlit reescrito completamente para integrar Panel de Filtros, KPIs, Reporte y Simulador.")
